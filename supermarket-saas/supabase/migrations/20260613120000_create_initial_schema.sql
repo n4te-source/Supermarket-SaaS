@@ -5,7 +5,7 @@ create table businesses (
   created_at timestamp default now()
 );
 
--- USERS (linked to Supabase Auth)
+-- USERS (Linked to Supabase Auth)
 create table users (
   id uuid references auth.users(id) on delete cascade primary key,
   business_id uuid references businesses(id) on delete cascade,
