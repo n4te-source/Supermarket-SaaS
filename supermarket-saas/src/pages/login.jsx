@@ -17,6 +17,7 @@ function Login() {
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
   const [checkingSession, setCheckingSession] = useState(true)
+  const [signupSuccess, setSignupSuccess] = useState(false)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -74,7 +75,8 @@ function Login() {
       setError(signUpError.message)
       setLoading(false)
     } else {
-      navigate('/dashboard')
+      setLoading(false)
+      setSignupSuccess(true)
     }
   }
 
@@ -82,6 +84,30 @@ function Login() {
     return (
       <div className="min-h-screen bg-gradient-to-br from-[#E8F2F4] via-white to-[#D5E4EA] flex items-center justify-center">
         <p className="text-gray-600">Checking session…</p>
+      </div>
+    )
+  }
+
+  if (signupSuccess) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-[#E8F2F4] via-white to-[#D5E4EA] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 border border-gray-100 text-center">
+          <div className="bg-[#0D4750]/10 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+            <Mail className="w-8 h-8 text-[#0D4750]" />
+          </div>
+          <h2 className="text-gray-900 font-medium mb-2">Check your email</h2>
+          <p className="text-gray-600 text-sm mb-6">
+            We sent a confirmation link to <span className="text-gray-900">{signupData.email}</span>.
+            Click it to activate your account, then come back and log in.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setSignupSuccess(false); setIsLogin(true) }}
+            className="w-full bg-[#0D4750] text-white py-3 rounded-lg hover:bg-[#0A3A42] transition-colors"
+          >
+            Back to Login
+          </button>
+        </div>
       </div>
     )
   }
@@ -371,10 +397,7 @@ function Login() {
               </form>
             )}
           </div>
-
-          <p className="text-center text-gray-500 text-sm mt-6">
-            Made for Nigerian SMEs with ❤️
-          </p>
+          
         </div>
       </div>
     </div>
