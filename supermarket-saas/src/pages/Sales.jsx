@@ -1,25 +1,66 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus, Search, ShoppingCart, X, Minus } from 'lucide-react'
+import { supabase } from '../lib/supabaseClient'
+import { useBusinessId } from '../lib/useBusinessId'
 
 function Sales() {
+  const businessId = useBusinessId()
+
+  const [loading, setLoading] = useState(true)
   const [showRecordModal, setShowRecordModal] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [cart, setCart] = useState([])
+  const [cart, setCart] = useState([]) // { productId, productName, quantity, price, stock }
   const [productSearch, setProductSearch] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [submitting, setSubmitting] = useState(false)
 
-  const [sales, setSales] = useState([
-    { id: 1, items: [{ productName: 'Bag of Rice (50kg)', quantity: 2, price: 43000 }], total: 86000, date: '2025-12-07', time: '09:30 AM' },
-    { id: 2, items: [{ productName: 'Carton of Indomie', quantity: 5, price: 3500 }], total: 17500, date: '2025-12-07', time: '09:15 AM' },
-    { id: 3, items: [{ productName: 'Vegetable Oil (5L)', quantity: 3, price: 8000 }], total: 24000, date: '2025-12-07', time: '08:45 AM' },
-  ])
+  const [sales, setSales] = useState([]) // grouped: { id, total, date, time, items: [...] }
+  const [availableProducts, setAvailableProducts] = useState([])
 
-  const availableProducts = [
-    { id: 1, name: 'Bag of Rice (50kg)', price: 43000, stock: 45 },
-    { id: 2, name: 'Vegetable Oil (5L)', price: 8000, stock: 30 },
-    { id: 3, name: 'Carton of Indomie', price: 3500, stock: 60 },
-    { id: 4, name: 'Bag of Beans', price: 35000, stock: 20 },
-    { id: 5, name: 'Tomato Paste', price: 400, stock: 8 },
-  ]
+  const fetchSales = () => {
+    if (!businessId) return
+    supabase
+      .from('orders')
+      .select('id, total, created_at, order_items(id, quantity, unit_price, subtotal, products(name))')
+      .eq('business_id', businessId)
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .then(({ data, error }) => {
+        if (error) return console.error(error)
+        setSales(
+          data.map((order) => ({
+            id: order.id,
+            total: Number(order.total),
+            date: new Date(order.created_at).toLocaleDateString('en-CA'),
+            time: new Date(order.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+            items: order.order_items.map((oi) => ({
+              productName: oi.products?.name ?? 'Deleted product',
+              quantity: oi.quantity,
+              price: Number(oi.unit_price),
+            })),
+          }))
+        )
+        setLoading(false)
+      })
+  }
+
+  const fetchProducts = () => {
+    if (!businessId) return
+    supabase
+      .from('products')
+      .select('id, name, price, stock_quantity')
+      .eq('business_id', businessId)
+      .order('name', { ascending: true })
+      .then(({ data, error }) => {
+        if (error) return console.error(error)
+        setAvailableProducts(data)
+      })
+  }
+
+  useEffect(() => {
+    fetchSales()
+    fetchProducts()
+  }, [businessId])
 
   const filteredSales = sales.filter((sale) =>
     sale.items.some((item) => item.productName.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -30,43 +71,77 @@ function Sales() {
   )
 
   const addToCart = (product) => {
-    const existingItem = cart.find((item) => item.productName === product.name)
+    const existingItem = cart.find((item) => item.productId === product.id)
+    const currentQtyInCart = existingItem ? existingItem.quantity : 0
+
+    if (currentQtyInCart + 1 > product.stock_quantity) {
+      alert(`Only ${product.stock_quantity} of ${product.name} in stock.`)
+      return
+    }
+
     if (existingItem) {
       setCart(cart.map((item) =>
-        item.productName === product.name ? { ...item, quantity: item.quantity + 1 } : item
+        item.productId === product.id ? { ...item, quantity: item.quantity + 1 } : item
       ))
     } else {
-      setCart([...cart, { productName: product.name, quantity: 1, price: product.price }])
+      setCart([...cart, { productId: product.id, productName: product.name, quantity: 1, price: product.price, stock: product.stock_quantity }])
     }
   }
 
-  const removeFromCart = (productName) => {
-    const existingItem = cart.find((item) => item.productName === productName)
+  const removeFromCart = (productId) => {
+    const existingItem = cart.find((item) => item.productId === productId)
     if (existingItem && existingItem.quantity > 1) {
       setCart(cart.map((item) =>
-        item.productName === productName ? { ...item, quantity: item.quantity - 1 } : item
+        item.productId === productId ? { ...item, quantity: item.quantity - 1 } : item
       ))
     } else {
-      setCart(cart.filter((item) => item.productName !== productName))
+      setCart(cart.filter((item) => item.productId !== productId))
     }
   }
 
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0)
 
-  const handleCompleteSale = () => {
-    if (cart.length === 0) return
+  const handleCompleteSale = async () => {
+    if (cart.length === 0 || !businessId) return
+    setSubmitting(true)
 
-    const newSale = {
-      id: sales.length + 1,
-      items: [...cart],
-      total: cartTotal,
-      date: new Date().toISOString().split('T')[0],
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+    const { data: { user } } = await supabase.auth.getUser()
+
+    const items = cart.map((item) => ({
+      product_id: item.productId,
+      quantity: item.quantity,
+      unit_price: item.price,
+    }))
+
+    const { error } = await supabase.rpc('record_sale', {
+      p_business_id: businessId,
+      p_cashier_id: user?.id ?? null,
+      p_items: items,
+      p_payment_method: paymentMethod,
+      p_payment_reference: null,
+    })
+
+    setSubmitting(false)
+
+    if (error) {
+      console.error(error)
+      alert(error.message || 'Could not record this sale. Check the console for details.')
+      return
     }
 
-    setSales([newSale, ...sales])
     setCart([])
+    setPaymentMethod('cash')
     setShowRecordModal(false)
+    fetchSales()
+    fetchProducts()
+  }
+
+  if (!businessId || loading) {
+    return (
+      <div className="p-4 max-w-7xl mx-auto">
+        <p className="text-gray-500">Loading sales…</p>
+      </div>
+    )
   }
 
   return (
@@ -162,12 +237,13 @@ function Sales() {
                     key={product.id}
                     type="button"
                     onClick={() => addToCart(product)}
-                    className="text-left p-3 border border-gray-200 rounded-lg hover:bg-gray-50 hover:border-[#4A7A7F] transition-colors"
+                    disabled={product.stock_quantity === 0}
+                    className="text-left p-3 border border-gray-200 rounded-lg hover:bg-gray-50 hover:border-[#4A7A7F] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <p className="text-gray-900 text-sm mb-1">{product.name}</p>
                     <div className="flex items-center justify-between">
-                      <p className="text-[#0D4750]">₦{product.price.toLocaleString()}</p>
-                      <p className="text-gray-500 text-xs">{product.stock} in stock</p>
+                      <p className="text-[#0D4750]">₦{Number(product.price).toLocaleString()}</p>
+                      <p className="text-gray-500 text-xs">{product.stock_quantity} in stock</p>
                     </div>
                   </button>
                 ))}
@@ -177,8 +253,8 @@ function Sales() {
                 <div className="border-t border-gray-200 pt-4">
                   <h4 className="text-gray-900 font-medium mb-3">Cart ({cart.length} items)</h4>
                   <div className="space-y-2">
-                    {cart.map((item, index) => (
-                      <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                    {cart.map((item) => (
+                      <div key={item.productId} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                         <div className="flex-1">
                           <p className="text-gray-900 text-sm">{item.productName}</p>
                           <p className="text-gray-600 text-sm">
@@ -190,12 +266,12 @@ function Sales() {
                             ₦{(item.price * item.quantity).toLocaleString()}
                           </p>
                           <div className="flex items-center gap-2">
-                            <button type="button" onClick={() => removeFromCart(item.productName)} className="p-1 hover:bg-gray-200 rounded">
+                            <button type="button" onClick={() => removeFromCart(item.productId)} className="p-1 hover:bg-gray-200 rounded">
                               <Minus className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => addToCart(availableProducts.find((p) => p.name === item.productName))}
+                              onClick={() => addToCart(availableProducts.find((p) => p.id === item.productId))}
                               className="p-1 hover:bg-gray-200 rounded"
                             >
                               <Plus className="w-4 h-4" />
@@ -203,6 +279,28 @@ function Sales() {
                           </div>
                         </div>
                       </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {cart.length > 0 && (
+                <div>
+                  <label className="block text-gray-700 mb-2 text-sm">Payment Method</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {['cash', 'card', 'transfer'].map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`py-2 rounded-lg border text-sm capitalize transition-colors ${
+                          paymentMethod === method
+                            ? 'bg-[#0D4750] text-white border-[#0D4750]'
+                            : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        {method}
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -221,10 +319,10 @@ function Sales() {
                 <button
                   type="button"
                   onClick={handleCompleteSale}
-                  disabled={cart.length === 0}
+                  disabled={cart.length === 0 || submitting}
                   className="flex-1 px-4 py-2 bg-[#0D4750] text-white rounded-lg hover:bg-[#0A3A42] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Complete Sale
+                  {submitting ? 'Recording…' : 'Complete Sale'}
                 </button>
               </div>
             </div>
