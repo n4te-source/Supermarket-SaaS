@@ -1,39 +1,68 @@
+import { useState, useEffect } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from 'recharts'
 import { TrendingUp, Package, ShoppingCart, DollarSign } from 'lucide-react'
+import { supabase } from '../lib/supabaseClient'
+import { useBusinessId } from '../lib/useBusinessId'
 
 function Analytics() {
-  const salesData = [
-    { day: 'Mon', sales: 45230 },
-    { day: 'Tue', sales: 52100 },
-    { day: 'Wed', sales: 38900 },
-    { day: 'Thu', sales: 61500 },
-    { day: 'Fri', sales: 72400 },
-    { day: 'Sat', sales: 85300 },
-    { day: 'Sun', sales: 43200 },
-  ]
+  const businessId = useBusinessId()
 
-  const topProducts = [
-    { name: 'Bag of Rice (50kg)', sold: 45, revenue: 1935000 },
-    { name: 'Vegetable Oil (5L)', sold: 38, revenue: 304000 },
-    { name: 'Carton of Indomie', sold: 67, revenue: 234500 },
-    { name: 'Bag of Beans', sold: 22, revenue: 770000 },
-    { name: 'Sugar (1kg)', sold: 156, revenue: 156000 },
-  ]
+  const [loading, setLoading] = useState(true)
+  const [salesData, setSalesData] = useState([])
+  const [topProducts, setTopProducts] = useState([])
+  const [profitData, setProfitData] = useState([])
+  const [summary, setSummary] = useState({ weekly_revenue: 0, total_products: 0, total_sales: 0, avg_sale_value: 0 })
 
-  const profitData = [
-    { month: 'Jul', profit: 234000 },
-    { month: 'Aug', profit: 289000 },
-    { month: 'Sep', profit: 312000 },
-    { month: 'Oct', profit: 355000 },
-    { month: 'Nov', profit: 401000 },
-    { month: 'Dec', profit: 478000 },
-  ]
+  useEffect(() => {
+    if (!businessId) return
+
+    Promise.all([
+      supabase.rpc('get_daily_sales', { p_business_id: businessId }),
+      supabase.rpc('get_top_products', { p_business_id: businessId, p_limit: 5 }),
+      supabase.rpc('get_profit_trend', { p_business_id: businessId, p_months: 6 }),
+      supabase.rpc('get_summary_metrics', { p_business_id: businessId }),
+    ]).then(([dailyRes, topRes, profitRes, summaryRes]) => {
+      if (dailyRes.error) console.error(dailyRes.error)
+      else setSalesData(dailyRes.data.map((d) => ({ day: d.day, sales: Number(d.sales) })))
+
+      if (topRes.error) console.error(topRes.error)
+      else setTopProducts(topRes.data.map((p) => ({ name: p.product_name, sold: Number(p.units_sold), revenue: Number(p.revenue) })))
+
+      if (profitRes.error) console.error(profitRes.error)
+      else setProfitData(profitRes.data.map((p) => ({ month: p.month, profit: Number(p.profit) })))
+
+      if (summaryRes.error) console.error(summaryRes.error)
+      else if (summaryRes.data?.[0]) setSummary(summaryRes.data[0])
+
+      setLoading(false)
+    })
+  }, [businessId])
 
   const metrics = [
-    { label: 'Weekly Revenue', value: '₦398,630', change: '+18.2%', icon: DollarSign, color: 'emerald' },
-    { label: 'Total Products', value: '245', change: '+12 new', icon: Package, color: 'blue' },
-    { label: 'Total Sales', value: '1,247', change: '+24.5%', icon: ShoppingCart, color: 'purple' },
-    { label: 'Avg. Sale Value', value: '₦8,450', change: '+5.3%', icon: TrendingUp, color: 'amber' },
+    {
+      label: 'Weekly Revenue',
+      value: `₦${Number(summary.weekly_revenue).toLocaleString()}`,
+      icon: DollarSign,
+      color: 'emerald',
+    },
+    {
+      label: 'Total Products',
+      value: String(summary.total_products),
+      icon: Package,
+      color: 'blue',
+    },
+    {
+      label: 'Total Sales',
+      value: String(summary.total_sales),
+      icon: ShoppingCart,
+      color: 'purple',
+    },
+    {
+      label: 'Avg. Sale Value',
+      value: `₦${Number(summary.avg_sale_value).toLocaleString(undefined, { maximumFractionDigits: 0 })}`,
+      icon: TrendingUp,
+      color: 'amber',
+    },
   ]
 
   const iconBg = {
@@ -48,6 +77,14 @@ function Analytics() {
     blue: 'text-[#4A7A7F]',
     purple: 'text-purple-600',
     amber: 'text-amber-600',
+  }
+
+  if (!businessId || loading) {
+    return (
+      <div className="p-4 max-w-7xl mx-auto">
+        <p className="text-gray-500">Loading analytics…</p>
+      </div>
+    )
   }
 
   return (
@@ -67,7 +104,6 @@ function Analytics() {
               </div>
               <p className="text-gray-600 text-sm mb-1">{metric.label}</p>
               <p className="text-gray-900 font-medium mb-1">{metric.value}</p>
-              <p className="text-[#0D4750] text-xs">{metric.change}</p>
             </div>
           )
         })}
@@ -75,35 +111,43 @@ function Analytics() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white p-5 rounded-lg border border-gray-200">
-          <h3 className="text-gray-900 font-medium mb-4">Daily Sales (This Week)</h3>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={salesData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-              <YAxis tick={{ fontSize: 12 }} />
-              <Tooltip
-                formatter={(value) => `₦${Number(value).toLocaleString()}`}
-                contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px' }}
-              />
-              <Bar dataKey="sales" fill="#10b981" radius={[8, 8, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          <h3 className="text-gray-900 font-medium mb-4">Daily Sales (Last 7 Days)</h3>
+          {salesData.every((d) => d.sales === 0) ? (
+            <p className="text-gray-500 text-sm py-16 text-center">No sales recorded in the last 7 days</p>
+          ) : (
+            <ResponsiveContainer width="100%" height={250}>
+              <BarChart data={salesData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                <XAxis dataKey="day" tick={{ fontSize: 12 }} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <Tooltip
+                  formatter={(value) => `₦${Number(value).toLocaleString()}`}
+                  contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px' }}
+                />
+                <Bar dataKey="sales" fill="#10b981" radius={[8, 8, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
 
         <div className="bg-white p-5 rounded-lg border border-gray-200">
           <h3 className="text-gray-900 font-medium mb-4">Profit Trend (Last 6 Months)</h3>
-          <ResponsiveContainer width="100%" height={250}>
-            <LineChart data={profitData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-              <YAxis tick={{ fontSize: 12 }} />
-              <Tooltip
-                formatter={(value) => `₦${Number(value).toLocaleString()}`}
-                contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px' }}
-              />
-              <Line type="monotone" dataKey="profit" stroke="#10b981" strokeWidth={3} dot={{ fill: '#10b981', r: 4 }} />
-            </LineChart>
-          </ResponsiveContainer>
+          {profitData.every((d) => d.profit === 0) ? (
+            <p className="text-gray-500 text-sm py-16 text-center">No profit data yet</p>
+          ) : (
+            <ResponsiveContainer width="100%" height={250}>
+              <LineChart data={profitData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                <XAxis dataKey="month" tick={{ fontSize: 12 }} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <Tooltip
+                  formatter={(value) => `₦${Number(value).toLocaleString()}`}
+                  contentStyle={{ backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '8px' }}
+                />
+                <Line type="monotone" dataKey="profit" stroke="#10b981" strokeWidth={3} dot={{ fill: '#10b981', r: 4 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </div>
 
@@ -111,28 +155,32 @@ function Analytics() {
         <div className="p-4 border-b border-gray-200">
           <h3 className="text-gray-900 font-medium">Top Selling Products</h3>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-4 py-3 text-left text-gray-700 text-sm font-medium">Product</th>
-                <th className="px-4 py-3 text-right text-gray-700 text-sm font-medium">Units Sold</th>
-                <th className="px-4 py-3 text-right text-gray-700 text-sm font-medium">Revenue</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {topProducts.map((product) => (
-                <tr key={product.name} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-gray-900">{product.name}</td>
-                  <td className="px-4 py-3 text-right text-gray-600">{product.sold}</td>
-                  <td className="px-4 py-3 text-right text-[#0D4750]">
-                    ₦{product.revenue.toLocaleString()}
-                  </td>
+        {topProducts.length === 0 ? (
+          <p className="text-gray-500 text-sm p-8 text-center">No sales recorded yet</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-gray-700 text-sm font-medium">Product</th>
+                  <th className="px-4 py-3 text-right text-gray-700 text-sm font-medium">Units Sold</th>
+                  <th className="px-4 py-3 text-right text-gray-700 text-sm font-medium">Revenue</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {topProducts.map((product) => (
+                  <tr key={product.name} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 text-gray-900">{product.name}</td>
+                    <td className="px-4 py-3 text-right text-gray-600">{product.sold}</td>
+                    <td className="px-4 py-3 text-right text-[#0D4750]">
+                      ₦{product.revenue.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )
