@@ -1,43 +1,89 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus, Calendar, Clock, Bell, X, Trash2 } from 'lucide-react'
+import { supabase } from '../lib/supabaseClient'
+import { useBusinessId } from '../lib/useBusinessId'
+
+const emptyForm = { title: '', type: 'supplier', date: '', time: '', notes: '' }
 
 function Reminders() {
+  const businessId = useBusinessId()
+
+  const [loading, setLoading] = useState(true)
   const [showAddModal, setShowAddModal] = useState(false)
-  const [reminders, setReminders] = useState([
-    { id: 1, title: 'Meet Rice Supplier - Alaba Market', type: 'supplier', date: '2025-12-08', time: '10:00', notes: 'Negotiate bulk price for 50kg bags', completed: false },
-    { id: 2, title: 'Restock Tomato Paste', type: 'restock', date: '2025-12-09', time: '14:00', notes: 'Low stock - only 8 units remaining', completed: false },
-    { id: 3, title: 'Weekly Market Run - Ile Epo', type: 'market', date: '2025-12-10', time: '07:00', notes: 'Buy vegetables, tomatoes, and fresh items', completed: false },
-    { id: 4, title: 'Call Oil Distributor', type: 'supplier', date: '2025-12-11', time: '15:30', notes: 'Check new prices and delivery schedule', completed: false },
-  ])
+  const [reminders, setReminders] = useState([])
+  const [formData, setFormData] = useState(emptyForm)
+  const [saving, setSaving] = useState(false)
 
-  const [formData, setFormData] = useState({
-    title: '',
-    type: 'supplier',
-    date: '',
-    time: '',
-    notes: '',
-  })
+  const fetchReminders = () => {
+    if (!businessId) return
+    supabase
+      .from('reminders')
+      .select('id, title, type, scheduled_at, notes, completed')
+      .eq('business_id', businessId)
+      .order('scheduled_at', { ascending: true })
+      .then(({ data, error }) => {
+        if (error) return console.error(error)
+        setReminders(data)
+        setLoading(false)
+      })
+  }
 
-  const handleAddReminder = (e) => {
+  useEffect(fetchReminders, [businessId])
+
+  const handleAddReminder = async (e) => {
     e.preventDefault()
-    const newReminder = {
-      id: reminders.length + 1,
-      ...formData,
-      completed: false,
+    setSaving(true)
+
+    const scheduledAt = new Date(`${formData.date}T${formData.time}`).toISOString()
+
+    const { error } = await supabase.from('reminders').insert({
+      business_id: businessId,
+      title: formData.title,
+      type: formData.type,
+      scheduled_at: scheduledAt,
+      notes: formData.notes || null,
+    })
+
+    setSaving(false)
+
+    if (error) {
+      console.error(error)
+      alert('Could not save this reminder. Check the console for details.')
+      return
     }
-    setReminders([...reminders, newReminder])
+
     setShowAddModal(false)
-    setFormData({ title: '', type: 'supplier', date: '', time: '', notes: '' })
+    setFormData(emptyForm)
+    fetchReminders()
   }
 
-  const toggleComplete = (id) => {
-    setReminders(reminders.map((reminder) =>
-      reminder.id === id ? { ...reminder, completed: !reminder.completed } : reminder
-    ))
+  const toggleComplete = async (reminder) => {
+    const { error } = await supabase
+      .from('reminders')
+      .update({ completed: !reminder.completed })
+      .eq('id', reminder.id)
+
+    if (error) {
+      console.error(error)
+      alert('Could not update this reminder. Check the console for details.')
+      return
+    }
+
+    setReminders(reminders.map((r) => (r.id === reminder.id ? { ...r, completed: !r.completed } : r)))
   }
 
-  const deleteReminder = (id) => {
-    setReminders(reminders.filter((reminder) => reminder.id !== id))
+  const deleteReminder = async (id) => {
+    if (!confirm('Delete this reminder? This cannot be undone.')) return
+
+    const { error } = await supabase.from('reminders').delete().eq('id', id)
+
+    if (error) {
+      console.error(error)
+      alert('Could not delete this reminder. Check the console for details.')
+      return
+    }
+
+    setReminders(reminders.filter((r) => r.id !== id))
   }
 
   const getTypeColor = (type) => {
@@ -60,12 +106,12 @@ function Reminders() {
 
   const upcomingReminders = reminders
     .filter((r) => !r.completed)
-    .sort((a, b) => new Date(`${a.date}T${a.time}`).getTime() - new Date(`${b.date}T${b.time}`).getTime())
+    .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
 
   const completedReminders = reminders.filter((r) => r.completed)
 
-  const formatDate = (dateStr) => {
-    const date = new Date(dateStr)
+  const formatDate = (isoString) => {
+    const date = new Date(isoString)
     const today = new Date()
     const tomorrow = new Date(today)
     tomorrow.setDate(tomorrow.getDate() + 1)
@@ -73,6 +119,17 @@ function Reminders() {
     if (date.toDateString() === today.toDateString()) return 'Today'
     if (date.toDateString() === tomorrow.toDateString()) return 'Tomorrow'
     return date.toLocaleDateString('en-NG', { weekday: 'short', month: 'short', day: 'numeric' })
+  }
+
+  const formatTime = (isoString) =>
+    new Date(isoString).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+
+  if (!businessId || loading) {
+    return (
+      <div className="p-4 max-w-7xl mx-auto">
+        <p className="text-gray-500">Loading reminders…</p>
+      </div>
+    )
   }
 
   return (
@@ -101,7 +158,7 @@ function Reminders() {
                 <div className="flex items-start gap-3">
                   <button
                     type="button"
-                    onClick={() => toggleComplete(reminder.id)}
+                    onClick={() => toggleComplete(reminder)}
                     className="mt-1 w-5 h-5 rounded border-2 border-gray-300 hover:border-[#4A7A7F] shrink-0"
                   />
                   <div className="flex-1 min-w-0">
@@ -117,11 +174,11 @@ function Reminders() {
                       </span>
                       <div className="flex items-center gap-1 text-gray-600 text-sm">
                         <Calendar className="w-4 h-4" />
-                        <span>{formatDate(reminder.date)}</span>
+                        <span>{formatDate(reminder.scheduled_at)}</span>
                       </div>
                       <div className="flex items-center gap-1 text-gray-600 text-sm">
                         <Clock className="w-4 h-4" />
-                        <span>{reminder.time}</span>
+                        <span>{formatTime(reminder.scheduled_at)}</span>
                       </div>
                     </div>
                     {reminder.notes && <p className="text-gray-600 text-sm">{reminder.notes}</p>}
@@ -142,7 +199,7 @@ function Reminders() {
                 <div className="flex items-start gap-3">
                   <button
                     type="button"
-                    onClick={() => toggleComplete(reminder.id)}
+                    onClick={() => toggleComplete(reminder)}
                     className="mt-1 w-5 h-5 rounded border-2 border-[#0D4750] bg-[#0D4750] shrink-0 flex items-center justify-center"
                   >
                     <svg className="w-3 h-3 text-white" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" stroke="currentColor">
@@ -162,7 +219,7 @@ function Reminders() {
                       </span>
                       <div className="flex items-center gap-1 text-gray-500 text-sm">
                         <Calendar className="w-4 h-4" />
-                        <span>{formatDate(reminder.date)}</span>
+                        <span>{formatDate(reminder.scheduled_at)}</span>
                       </div>
                     </div>
                   </div>
@@ -226,8 +283,8 @@ function Reminders() {
                 <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 px-4 py-2 border border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50">
                   Cancel
                 </button>
-                <button type="submit" className="flex-1 px-4 py-2 bg-[#0D4750] text-white rounded-lg hover:bg-[#0A3A42]">
-                  Add Reminder
+                <button type="submit" disabled={saving} className="flex-1 px-4 py-2 bg-[#0D4750] text-white rounded-lg hover:bg-[#0A3A42] disabled:opacity-50">
+                  {saving ? 'Saving…' : 'Add Reminder'}
                 </button>
               </div>
             </form>

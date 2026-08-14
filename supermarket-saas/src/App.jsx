@@ -7,6 +7,7 @@ import Inventory from './pages/Inventory'
 import Sales from './pages/Sales'
 import Analytics from './pages/Analytics'
 import Reminders from './pages/Reminders'
+import ProfileSettings from './pages/ProfileSettings'
 
 function App() {
   return (
@@ -20,6 +21,8 @@ function App() {
             <Route path="/sales" element={<Sales />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/reminders" element={<Reminders />} />
+            <Route path="/profile" element={<ProfileSettings />} />
+            <Route path="/settings" element={<Navigate to="/profile" replace />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

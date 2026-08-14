@@ -8,19 +8,19 @@ const emptyForm = { name: '', category: '', costPrice: '', sellingPrice: '', qua
 function Inventory() {
   const businessId = useBusinessId()
 
+  const [loading, setLoading] = useState(true)
   const [showAddModal, setShowAddModal] = useState(false)
-  const [editingProduct, setEditingProduct] = useState(null) // null = not editing, otherwise the product being edited
+  const [editingProduct, setEditingProduct] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [products, setProducts] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
   const [formData, setFormData] = useState(emptyForm)
+  const [saving, setSaving] = useState(false)
 
   const fetchProducts = () => {
     if (!businessId) return
     supabase
       .from('products')
-      .select('id, name, price, stock_quantity, low_stock_threshold, categories(id, name)')
+      .select('id, name, price, cost_price, stock_quantity, low_stock_threshold, categories(id, name)')
       .eq('business_id', businessId)
       .order('name', { ascending: true })
       .then(({ data, error }) => {
@@ -38,15 +38,8 @@ function Inventory() {
       (product.categories?.name ?? '').toLowerCase().includes(searchQuery.toLowerCase())
   )
 
-  // Note: your schema stores "cost price" implicitly - `price` here is treated as selling price.
-  // There's no cost_price column in your products table yet, so profit margin can't be
-  // calculated from stored data alone. Flagging this below the form.
-
-  // Finds an existing category by name for this business, or creates one, and returns its id.
   const resolveCategoryId = async (categoryName) => {
     const trimmed = categoryName.trim()
-    if (!trimmed) return null
-
     const { data: existing, error: findError } = await supabase
       .from('categories')
       .select('id')
@@ -78,18 +71,12 @@ function Inventory() {
     setFormData({
       name: product.name,
       category: product.categories?.name ?? '',
-      costPrice: '', // not stored yet, see note below the form
+      costPrice: String(product.cost_price ?? ''),
       sellingPrice: String(product.price),
       quantity: String(product.stock_quantity),
       minimumStock: String(product.low_stock_threshold),
     })
     setShowAddModal(true)
-  }
-
-  const closeModal = () => {
-    setShowAddModal(false)
-    setEditingProduct(null)
-    setFormData(emptyForm)
   }
 
   const handleSubmit = async (e) => {
@@ -102,6 +89,7 @@ function Inventory() {
         business_id: businessId,
         category_id: categoryId,
         name: formData.name,
+        cost_price: parseFloat(formData.costPrice),
         price: parseFloat(formData.sellingPrice),
         stock_quantity: parseInt(formData.quantity, 10),
         low_stock_threshold: parseInt(formData.minimumStock, 10),
@@ -115,10 +103,12 @@ function Inventory() {
         if (error) throw error
       }
 
-      closeModal()
+      setShowAddModal(false)
+      setFormData(emptyForm)
+      setEditingProduct(null)
       fetchProducts()
-    } catch (error) {
-      console.error(error)
+    } catch (err) {
+      console.error(err)
       alert('Something went wrong saving this product. Check the console for details.')
     } finally {
       setSaving(false)
@@ -126,91 +116,99 @@ function Inventory() {
   }
 
   const handleDelete = async (productId) => {
-    if (!confirm('Delete this product? This can\'t be undone.')) return
+    if (!confirm('Delete this product? This cannot be undone.')) return
     const { error } = await supabase.from('products').delete().eq('id', productId)
-    if (error) return console.error(error)
-    setProducts((prev) => prev.filter((p) => p.id !== productId))
+    if (error) {
+      console.error(error)
+      alert('Could not delete this product. Check the console for details.')
+      return
+    }
+    setProducts(products.filter((p) => p.id !== productId))
   }
 
   if (!businessId || loading) {
     return (
-      <div className="p-4 max-w-7xl mx-auto">
+      <div className="p-4 md:p-8 max-w-7xl mx-auto">
         <p className="text-gray-500">Loading inventory…</p>
       </div>
     )
   }
 
   return (
-    <div className="p-4 space-y-4 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
+    <div className="p-4 md:p-8 space-y-5 max-w-7xl mx-auto">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-gray-900 font-medium text-xl">Inventory Management</h2>
-          <p className="text-gray-600 text-sm">{products.length} products in stock</p>
+          <h2 className="text-gray-900 font-semibold text-xl md:text-2xl">Inventory</h2>
+          <p className="text-gray-500 text-sm mt-0.5">{products.length} products in stock</p>
         </div>
         <button
           type="button"
           onClick={openAddModal}
-          className="bg-[#0D4750] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#0A3A42] transition-colors"
+          className="flex items-center gap-2 bg-[#0D4750] text-white px-4 py-3 rounded-xl hover:bg-[#0A3A42] transition-colors shrink-0"
         >
           <Plus className="w-5 h-5" />
-          <span className="hidden sm:inline">Add Product</span>
+          <span className="hidden sm:inline text-sm font-medium">Add Product</span>
         </button>
       </div>
 
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
         <input
           type="text"
           placeholder="Search products..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-10 pr-4 py-3 bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
+          className="w-full pl-12 pr-4 py-3.5 bg-white border border-gray-100 rounded-2xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F] shadow-sm"
         />
       </div>
 
       <div className="space-y-3">
         {filteredProducts.length === 0 ? (
-          <div className="bg-white rounded-lg border border-gray-200 p-12 text-center">
-            <Package className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-600">No products found</p>
+          <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center shadow-sm">
+            <Package className="w-12 h-12 text-gray-200 mx-auto mb-3" />
+            <p className="text-gray-500">No products found</p>
           </div>
         ) : (
           filteredProducts.map((product) => (
-            <div key={product.id} className="bg-white rounded-lg border border-gray-200 p-4">
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex-1">
-                  <div className="flex items-start gap-2 mb-1">
+            <div key={product.id} className="bg-white rounded-2xl border border-gray-100 p-4 shadow-sm">
+              <div className="flex items-start justify-between mb-3 gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
                     <h3 className="text-gray-900 font-medium">{product.name}</h3>
                     {product.stock_quantity <= product.low_stock_threshold && (
-                      <span className="px-2 py-0.5 bg-amber-50 text-amber-700 rounded text-xs">Low Stock</span>
+                      <span className="px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full text-xs">Low Stock</span>
                     )}
                   </div>
-                  <p className="text-gray-600 text-sm">{product.categories?.name ?? 'Uncategorized'}</p>
+                  <p className="text-gray-400 text-sm">{product.categories?.name ?? '—'}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => openEditModal(product)} className="p-2 text-gray-600 hover:bg-gray-50 rounded-lg">
+                <div className="flex items-center gap-1 shrink-0">
+                  <button type="button" onClick={() => openEditModal(product)} className="p-2.5 text-gray-500 hover:bg-gray-50 rounded-xl">
                     <Edit2 className="w-4 h-4" />
                   </button>
-                  <button type="button" onClick={() => handleDelete(product.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                  <button type="button" onClick={() => handleDelete(product.id)} className="p-2.5 text-red-500 hover:bg-red-50 rounded-xl">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div>
-                  <p className="text-gray-600 text-sm mb-1">Selling Price</p>
-                  <p className="text-emerald-600">₦{Number(product.price).toLocaleString()}</p>
+                  <p className="text-gray-400 text-xs mb-1">Cost Price</p>
+                  <p className="text-gray-900 text-sm">₦{Number(product.cost_price ?? 0).toLocaleString()}</p>
                 </div>
                 <div>
-                  <p className="text-gray-600 text-sm mb-1">In Stock</p>
-                  <p className={product.stock_quantity <= product.low_stock_threshold ? 'text-amber-600' : 'text-gray-900'}>
+                  <p className="text-gray-400 text-xs mb-1">Selling Price</p>
+                  <p className="text-emerald-600 text-sm">₦{Number(product.price).toLocaleString()}</p>
+                </div>
+                <div>
+                  <p className="text-gray-400 text-xs mb-1">In Stock</p>
+                  <p className={`text-sm ${product.stock_quantity <= product.low_stock_threshold ? 'text-amber-600' : 'text-gray-900'}`}>
                     {product.stock_quantity} units
                   </p>
                 </div>
                 <div>
-                  <p className="text-gray-600 text-sm mb-1">Minimum Stock</p>
-                  <p className="text-gray-900">{product.low_stock_threshold} units</p>
+                  <p className="text-gray-400 text-xs mb-1">Profit Margin</p>
+                  <p className="text-gray-900 text-sm">₦{(Number(product.price) - Number(product.cost_price ?? 0)).toLocaleString()}</p>
                 </div>
               </div>
             </div>
@@ -219,86 +217,60 @@ function Inventory() {
       </div>
 
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg w-full max-w-md max-h-[90vh] overflow-y-auto">
-            <div className="p-4 border-b border-gray-200 flex items-center justify-between sticky top-0 bg-white">
-              <h3 className="text-gray-900 font-medium">{editingProduct ? 'Edit Product' : 'Add New Product'}</h3>
-              <button type="button" onClick={closeModal} className="p-2 hover:bg-gray-100 rounded-lg">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full sm:max-w-md max-h-[92vh] overflow-y-auto">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between sticky top-0 bg-white rounded-t-3xl sm:rounded-t-2xl">
+              <h3 className="text-gray-900 font-semibold text-lg">{editingProduct ? 'Edit Product' : 'Add New Product'}</h3>
+              <button type="button" onClick={() => setShowAddModal(false)} className="p-2.5 hover:bg-gray-100 rounded-full">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-4 space-y-4">
-              <div>
-                <label className="block text-gray-700 mb-2 text-sm">Product Name</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
-                  placeholder="e.g., Bag of Rice"
-                />
-              </div>
-
-              <div>
-                <label className="block text-gray-700 mb-2 text-sm">Category</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.category}
-                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
-                  placeholder="e.g., Food Items"
-                />
-              </div>
-
-              <div>
-                <label className="block text-gray-700 mb-2 text-sm">Selling Price (₦)</label>
-                <input
-                  type="number"
-                  required
-                  value={formData.sellingPrice}
-                  onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
-                  placeholder="0"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-gray-700 mb-2 text-sm">Quantity</label>
+            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              {['name', 'category'].map((field) => (
+                <div key={field}>
+                  <label className="block text-gray-700 mb-2 text-sm font-medium">
+                    {field === 'name' ? 'Product Name' : 'Category'}
+                  </label>
                   <input
-                    type="number"
+                    type="text"
                     required
-                    value={formData.quantity}
-                    onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
-                    placeholder="0"
+                    inputMode="text"
+                    value={formData[field]}
+                    onChange={(e) => setFormData({ ...formData, [field]: e.target.value })}
+                    className="w-full px-4 py-3.5 border border-gray-200 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
+                    placeholder={field === 'name' ? 'e.g., Bag of Rice' : 'e.g., Food Items'}
                   />
                 </div>
+              ))}
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-gray-700 mb-2 text-sm">Minimum Stock</label>
-                  <input
-                    type="number"
-                    required
-                    value={formData.minimumStock}
-                    onChange={(e) => setFormData({ ...formData, minimumStock: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]"
-                    placeholder="0"
-                  />
+                  <label className="block text-gray-700 mb-2 text-sm font-medium">Cost Price (₦)</label>
+                  <input type="number" inputMode="decimal" required value={formData.costPrice} onChange={(e) => setFormData({ ...formData, costPrice: e.target.value })} className="w-full px-4 py-3.5 border border-gray-200 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]" placeholder="0" />
+                </div>
+                <div>
+                  <label className="block text-gray-700 mb-2 text-sm font-medium">Selling Price (₦)</label>
+                  <input type="number" inputMode="decimal" required value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: e.target.value })} className="w-full px-4 py-3.5 border border-gray-200 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]" placeholder="0" />
                 </div>
               </div>
 
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={closeModal} className="flex-1 px-4 py-2 border border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-gray-700 mb-2 text-sm font-medium">Quantity</label>
+                  <input type="number" inputMode="numeric" required value={formData.quantity} onChange={(e) => setFormData({ ...formData, quantity: e.target.value })} className="w-full px-4 py-3.5 border border-gray-200 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]" placeholder="0" />
+                </div>
+                <div>
+                  <label className="block text-gray-700 mb-2 text-sm font-medium">Minimum Stock</label>
+                  <input type="number" inputMode="numeric" required value={formData.minimumStock} onChange={(e) => setFormData({ ...formData, minimumStock: e.target.value })} className="w-full px-4 py-3.5 border border-gray-200 rounded-xl text-base focus:outline-none focus:ring-2 focus:ring-[#4A7A7F]" placeholder="0" />
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-2 pb-1">
+                <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 px-4 py-3.5 border border-gray-200 text-gray-700 rounded-xl font-medium hover:bg-gray-50">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex-1 px-4 py-2 bg-[#0D4750] text-white rounded-lg hover:bg-[#0A3A42] disabled:opacity-50"
-                >
+                <button type="submit" disabled={saving} className="flex-1 px-4 py-3.5 bg-[#0D4750] text-white rounded-xl font-medium hover:bg-[#0A3A42] disabled:opacity-50">
                   {saving ? 'Saving…' : editingProduct ? 'Save Changes' : 'Add Product'}
                 </button>
               </div>
